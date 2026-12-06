@@ -1,0 +1,18 @@
+# Zugangsdaten – nie ins Repository
+.env
+
+# Python-Umgebung, wird auf jedem Rechner neu angelegt
+.venv/
+__pycache__/
+*.pyc
+
+# Sperrdateien, die Excel beim Öffnen anlegt
+~$*
+
+# Erzeugte Dateien und gesammelte Stellen/Mails (persönliche Daten bleiben lokal)
+daten/
+ausgabe/
+*.eml
+
+# Absturzprotokolle von Git Bash
+*.stackdump

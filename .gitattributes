@@ -1,0 +1,2 @@
+# Shell-Skripte brauchen Unix-Zeilenenden, sonst bricht bash ab
+*.sh text eol=lf
