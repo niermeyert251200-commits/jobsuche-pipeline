@@ -124,6 +124,8 @@ die Testfälle sind echten Fehlfällen nachgebaut (jeder Fehler wird ein Testfal
 
 ## Technik
 
+Gebaut habe ich die Pipeline zusammen mit KI: Code, Tests und Fehlersuche entstanden im Dialog mit Claude Code (Anthropic). Die Entscheidungen, Regeln und die Prüfung der Ergebnisse lagen bei mir.
+
 Python 3, requests, openpyxl, imaplib; Tests mit eigenen Sonderfällen (`test_*.py`); Zugangsdaten nur in `.env`.
 
 ## Was ich daraus gelernt habe

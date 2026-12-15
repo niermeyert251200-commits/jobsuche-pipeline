@@ -22,7 +22,7 @@ def wert(schluessel, standard):
 
 
 # Suche bei der Bundesagentur für Arbeit (Beispielkonfiguration)
-SUCHORT = wert("SUCHORT", "Oberursel")
+SUCHORT = wert("SUCHORT", "Frankfurt am Main")
 UMKREIS_KM = int(wert("UMKREIS_KM", "50"))
 
 # Gmail-Labels für Bewerbungen und Rückmeldungen (Ordnerstruktur "<Präfix>/<Nummer> <Name>")
