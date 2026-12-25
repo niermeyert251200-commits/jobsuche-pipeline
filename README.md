@@ -61,6 +61,8 @@ Die Bewertung selbst ist kein Skript: Ein KI-Agent bekommt die Stellen paketweis
 | `privat_stellen.py` | Jobabos und Rückmeldungen im Bewerbungspostfach einsortieren |
 | `postfach_sortieren.py` | Jobalarm-Postfach aufräumen (Labels, gelesen, archiviert) |
 | `bounces_pruefen.py` | unzustellbare Bewerbungs-Mails erkennen |
+| `sicher_schreiben.py` | Dateien erst vollständig in eine Nebendatei schreiben, dann tauschen |
+| `alle_tests.py` | alle Tests mit einem Befehl |
 | `test_*.py` | Tests ohne Netz und ohne Postfach |
 
 ## Einrichtung
@@ -112,11 +114,17 @@ Alles Erzeugte liegt in `daten/` und `ausgabe/` und ist per `.gitignore` ausgesc
 ## Tests
 
 ```bash
+.venv/Scripts/python.exe alle_tests.py                 # alle nacheinander
+git config core.hooksPath .githooks                    # einmalig: Tests laufen vor jedem Commit mit Python-Dateien
 .venv/Scripts/python.exe test_rueckmeldung_art.py      # Einordnung von Arbeitgeber-Mails
 .venv/Scripts/python.exe test_antworten_zuordnung.py   # Zuordnung Absender -> Bewerbung
 .venv/Scripts/python.exe test_firmen_check.py          # Firmen-Schlüssel und Sperre
 .venv/Scripts/python.exe test_remote_ki.py             # Remote-Ausnahme für KI-Stellen
 .venv/Scripts/python.exe test_titel.py                 # leere BA-Titel nachtragen
+.venv/Scripts/python.exe test_dubletten.py             # gleiche Stellen, zweiter Ort, Filter, Versanddatum, Excel
+.venv/Scripts/python.exe test_robust.py                # Abbruch, gesperrte Datei, leere Antworten der BA
+.venv/Scripts/python.exe test_sicher_schreiben.py      # Abbruch mitten im Schreiben
+.venv/Scripts/python.exe test_postfach.py              # nachgestelltes Postfach: Zeitzonen, Portale, Umlaute
 ```
 
 Die Tests brauchen weder Netz noch Postfach. Alle Firmen, Personen und Adressen in den Testdaten sind erfunden;

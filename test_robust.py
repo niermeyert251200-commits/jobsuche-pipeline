@@ -12,6 +12,7 @@ from unittest import mock
 import abruf
 import antworten_pruefen
 import details
+import privat_stellen
 import vorfilter
 from sicher_schreiben import ersetzen
 
@@ -132,6 +133,62 @@ with tempfile.TemporaryDirectory() as o:
     weit = vorfilter.MAX_ENTFERNUNG_KM + 1
     for km, soll in ((f"{weit},5", True), (f"{weit}.5", True), ("1,5", False), ("", False), (None, False)):
         pruefe(f"Entfernung {km!r}", lambda: vorfilter.pruefen({"titel": "Analyst", "entfernung_km": km}) != "", soll)
+
+    # Abbruch mitten im Schreiben: keine halbe Datei, die danach als "schon vorhanden" gilt
+    class HalbeDatei:
+        def __init__(self, f):
+            self.f = f
+
+        def __getattr__(self, name):
+            return getattr(self.f, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.f.close()
+
+        def write(self, inhalt):
+            self.f.write(inhalt[:5])
+            raise KeyboardInterrupt
+
+    def halb(tun, ordner, muster):
+        echt = io.open
+
+        def oeffnen(datei, art="r", *a, **k):
+            f = echt(datei, art, *a, **k)
+            return HalbeDatei(f) if "w" in art else f
+        with mock.patch("builtins.open", oeffnen), mock.patch("io.open", oeffnen):
+            try:
+                still(tun)
+                return "kein Abbruch"
+            except KeyboardInterrupt:
+                return [p.name for p in ordner.glob(muster)]
+
+    vorgefiltert = o / "vorfilter.csv"
+    with open(vorgefiltert, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=[*ZEILE, "vorfilter"], delimiter=";")
+        w.writeheader()
+        w.writerow({**ZEILE, "vorfilter": "behalten"})
+    with mock.patch.multiple(details, VORFILTER_DATEI=vorgefiltert, DETAIL_ORDNER=o / "det", OFFLINE_DATEI=o / "off.csv",
+                             abrufen=lambda r: {"firma": "Nordlicht"}):
+        pruefe("Details: Abbruch beim Schreiben", lambda: halb(details.main, o / "det", "*"), [])
+        still(details.main)
+        pruefe("Details: nächster Lauf holt sie nach", lambda: len(list((o / "det").glob("*.md"))), 1)
+
+    inhalt = b"From: jobabo@nordlicht.example.org\r\nSubject: Neue Stellen\r\nMessage-ID: <1@x>\r\n\r\nText"
+
+    class Postfach:
+        def uid(self, befehl, *a):
+            return "OK", [b"1"] if befehl == "search" else [(b"1 (UID 1 BODY[] {9}", inhalt), b")"]
+
+        def __getattr__(self, name):
+            return lambda *a, **k: ("OK", [b"1"])
+    with mock.patch.object(privat_stellen, "ORDNER", o / "mails"):
+        pruefe("Stellen-Mail: Abbruch beim Schreiben", lambda: halb(
+            lambda: privat_stellen.stellen_sortieren(Postfach(), False), o / "mails", "*"), [])
+        still(lambda: privat_stellen.stellen_sortieren(Postfach(), False))
+        pruefe("Stellen-Mail: nächster Lauf speichert sie ganz", lambda: [p.read_bytes() for p in (o / "mails").glob("*.eml")], [inhalt])
 
 print("FEHLER:\n  " + "\n  ".join(fehler) if fehler else f"{zahl}/{zahl} bestanden")
 sys.exit(1 if fehler else 0)
