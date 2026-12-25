@@ -38,6 +38,7 @@ from mail_abruf import ORDNER, PORT, SERVER, dateiname
 from mail_parser import Tokens, html_von
 from mail_test import dekodiere, hole_uid, lese_env, uid_befehl
 from rueckmeldung_art import mail_text, ziel_art
+from sicher_schreiben import ersetzen
 
 BASIS = Path(__file__).parent
 BEFEHL_TIMEOUT = 20  # Sekunden je IMAP-Befehl (vorher 60: ein hängender Befehl fraß zwei Drittel des Zeitlimits)
@@ -225,7 +226,8 @@ def stellen_sortieren(mail, probe):
             neu += 1
             print(f"neu: {absender[:40]} | {betreff[:70]}")
             if not probe:
-                ziel.write_bytes(roh)
+                with ersetzen(ziel, "wb") as f:      # gleich danach wird die Mail verschoben
+                    f.write(roh)
         verschieben.append(uid)
     if not probe and verschieben:
         uid_befehl(mail, "store", verschieben, "+FLAGS", r"(\Seen)")

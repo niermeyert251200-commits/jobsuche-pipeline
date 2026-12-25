@@ -11,6 +11,7 @@ import time
 import requests
 
 from abruf import API_SCHLUESSEL, CSV_DATEI, TIMEOUT
+from sicher_schreiben import ersetzen
 from vorfilter import ZIEL_DATEI as VORFILTER_DATEI
 
 DETAIL_URL = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/"
@@ -113,7 +114,8 @@ def main():
         if details is None:
             nicht_online.append(zeile)
             continue
-        datei_fuer(zeile["refnr"]).write_text(als_text(zeile, details), encoding="utf-8")
+        with ersetzen(datei_fuer(zeile["refnr"]), encoding="utf-8") as f:
+            f.write(als_text(zeile, details))
         gespeichert += 1
 
     offline_merken(nicht_online)  # damit sie beim nächsten Lauf nicht wieder abgefragt werden

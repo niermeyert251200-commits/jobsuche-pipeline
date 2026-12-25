@@ -11,6 +11,7 @@ from pathlib import Path
 import requests
 
 from konfig import SUCHORT, UMKREIS_KM
+from sicher_schreiben import ersetzen
 
 SUCHBEGRIFFE = [
     "Prozessautomatisierung",
@@ -202,7 +203,7 @@ def main():
 
     # 3. Speichern
     CSV_DATEI.parent.mkdir(exist_ok=True)
-    with open(CSV_DATEI, "w", encoding="utf-8-sig", newline="") as f:
+    with ersetzen(CSV_DATEI) as f:
         schreiber = csv.DictWriter(f, fieldnames=SPALTEN, delimiter=";")
         schreiber.writeheader()
         schreiber.writerows(bestehende + neue)

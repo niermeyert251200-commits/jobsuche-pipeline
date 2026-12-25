@@ -26,6 +26,7 @@ from pathlib import Path
 from antworten_pruefen import imap_datum, ordner_mit_flag
 from mail_test import lese_env
 from rueckmeldung_art import mail_text
+from sicher_schreiben import ersetzen
 
 BASIS = Path(__file__).parent
 LOG = BASIS / "daten" / "bewerbungen_log.csv"
@@ -72,7 +73,7 @@ def main():
         return 1
 
     with open(LOG, encoding="utf-8-sig", newline="") as f:
-        zeilen = list(csv.reader(f, delimiter=";"))
+        zeilen = [z for z in csv.reader(f, delimiter=";") if any(z)]
     kopf = zeilen[0]
     i_an, i_status, i_firma, i_datum = kopf.index("an"), kopf.index("status"), kopf.index("firma"), kopf.index("datum")
     warnungen, geaendert = 0, 0
@@ -87,7 +88,7 @@ def main():
                     z[i_status] = f"UNZUSTELLBAR (Bounce {wann[:16]}, Adresse existiert nicht), " + status
                     geaendert += 1
     if geaendert:
-        with open(LOG, "w", encoding="utf-8-sig", newline="") as f:
+        with ersetzen(LOG) as f:
             csv.writer(f, delimiter=";").writerows(zeilen)
     print(f"Bounces: {len(bounces)} Bounce-Mails der letzten {TAGE} Tage geprüft, {warnungen} offene unzustellbare "
           f"Bewerbungen" + (f", {geaendert} im Log markiert." if eintragen else "."))
