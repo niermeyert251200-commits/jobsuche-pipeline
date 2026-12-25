@@ -81,8 +81,8 @@ def pruefen(zeile):
     if fc and zeile.get("refnr") not in refnrs and not fc.ist_frei(zeile.get("firma") or "", je):
         return "Firma schon beworben (1 je Firma)"
     try:
-        entfernung = float(zeile.get("entfernung_km"))
-    except (TypeError, ValueError):  # leer, fehlt oder None (zu kurze CSV-Zeile)
+        entfernung = float(zeile.get("entfernung_km").replace(",", "."))
+    except (AttributeError, ValueError):  # leer, fehlt oder None (zu kurze CSV-Zeile)
         entfernung = 0
     if entfernung > MAX_ENTFERNUNG_KM and not trifft(REMOTE, titel) and not ist_ki_stelle(titel):
         return f"weiter als {MAX_ENTFERNUNG_KM} km"
@@ -125,7 +125,7 @@ def main():
     temp = ZIEL_DATEI.with_name(ZIEL_DATEI.name + ".tmp")
     with open(temp, "w", encoding="utf-8-sig", newline="") as f:
         schreiber = csv.DictWriter(f, fieldnames=SPALTEN + ["vorfilter", "grund"],
-                                   delimiter=";")
+                                   delimiter=";", extrasaction="ignore")
         schreiber.writeheader()
         schreiber.writerows(stellen)
     try:

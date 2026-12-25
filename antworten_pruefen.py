@@ -39,6 +39,7 @@ from pathlib import Path
 from konfig import LABEL_ABSAGE, LABEL_BEWORBEN, LABEL_EINGANG, LABEL_KONTO, LABEL_RUECKMELDUNG, wert
 from mail_test import dekodiere, lese_env
 from rueckmeldung_art import absender_adresse, art_der_mail, ist_boersen_werbung, mail_text, ziel_art
+from sicher_schreiben import zeile_abschliessen
 
 BASIS = Path(__file__).parent
 LOG = BASIS / "daten" / "bewerbungen_log.csv"
@@ -516,6 +517,7 @@ def labels_setzen(mail, treffer, privat, im_posteingang):
 def abschluss(neu, bewerbungen, kurz):
     if neu:
         schreibe_kopf = not RUECK.exists()
+        zeile_abschliessen(RUECK)
         with open(RUECK, "a", encoding="utf-8-sig" if schreibe_kopf else "utf-8", newline="") as f:
             w = csv.DictWriter(f, fieldnames=SPALTEN, delimiter=";")
             if schreibe_kopf:

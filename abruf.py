@@ -70,8 +70,8 @@ def abrufen(begriff):
         )
         antwort.raise_for_status()
         daten = antwort.json()
-        stellen = daten.get("ergebnisliste", [])
-        max_ergebnisse = daten.get("maxErgebnisse", 0)
+        stellen = daten.get("ergebnisliste") or []
+        max_ergebnisse = daten.get("maxErgebnisse") or 0
         gesammelt.extend(stellen)
         # Schluss, wenn alles da ist, eine Seite leer kommt oder die BA sich verzählt (Schutz vor Endlosschleife)
         if not stellen or len(gesammelt) >= max_ergebnisse or seite >= MAX_SEITEN:
@@ -142,7 +142,7 @@ def titel_ergaenzen(zeilen, abrufen_erlaubt=False):
 
 def ort_von(stelle):
     lokationen = stelle.get("stellenlokationen") or [{}]
-    return lokationen[0].get("adresse", {}).get("ort", "")
+    return ((lokationen[0] or {}).get("adresse") or {}).get("ort") or ""  # die BA liefert auch null
 
 
 def bestehende_lesen():
@@ -174,7 +174,7 @@ def main():
             print(f"  Hinweis: {max_ergebnisse} Treffer gemeldet, nur {len(stellen)} erhalten.")
 
         for stelle in stellen:
-            refnr = stelle.get("referenznummer")
+            refnr = (stelle or {}).get("referenznummer")
             if not refnr:
                 continue
             if refnr in gefunden:
@@ -194,6 +194,9 @@ def main():
                 "link": LINK_BASIS + refnr,
             }
 
+    if not gefunden:
+        print("Hinweis: kein einziger Treffer bei allen Suchbegriffen. Hat die BA ihre Schnittstelle geändert?")
+
     # 2. Mit der bestehenden CSV abgleichen: alte Zeilen bleiben, neue kommen dazu.
     bestehende = bestehende_lesen()
     bekannt = {zeile["refnr"] for zeile in bestehende}
@@ -204,7 +207,7 @@ def main():
     # 3. Speichern
     CSV_DATEI.parent.mkdir(exist_ok=True)
     with ersetzen(CSV_DATEI) as f:
-        schreiber = csv.DictWriter(f, fieldnames=SPALTEN, delimiter=";")
+        schreiber = csv.DictWriter(f, fieldnames=SPALTEN, delimiter=";", extrasaction="ignore")
         schreiber.writeheader()
         schreiber.writerows(bestehende + neue)
 
