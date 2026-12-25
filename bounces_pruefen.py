@@ -24,7 +24,8 @@ from email import message_from_bytes
 from pathlib import Path
 
 from antworten_pruefen import imap_datum, ordner_mit_flag
-from mail_test import lese_env
+from firmen_check import verschickt
+from mail_test import dekodiere, lese_env
 from rueckmeldung_art import mail_text
 from sicher_schreiben import ersetzen
 
@@ -40,6 +41,9 @@ def fehlgeschlagene_adressen(roh):
     """Nicht zugestellte Empfänger einer Bounce-Mail (klein geschrieben)."""
     m = message_from_bytes(roh)
     adressen = set()
+    # Nur verzögert: Gmail versucht es weiter, die Mail ist nicht verloren
+    if re.search(r"\(delay\)|delivery delayed|verzögert|\(verzögerung\)", dekodiere(m["Subject"]).lower()):
+        return adressen, (m.get("Date") or "")[:31]
     for kopf in m.get_all("X-Failed-Recipients") or []:
         adressen |= {a.lower() for a in re.findall(ADRESSE, kopf)}
     if not adressen:
@@ -80,7 +84,7 @@ def main():
     for adressen, wann in bounces:
         for z in zeilen[1:]:
             status = z[i_status]
-            if z[i_an].strip().lower() in adressen and "gesendet" in status and not status.startswith("UNZUSTELLBAR"):
+            if z[i_an].strip().lower() in adressen and verschickt({"status": status}) and not status.startswith("UNZUSTELLBAR"):
                 warnungen += 1
                 print(f"WARNUNG Bounce: Bewerbung an {z[i_firma]} ({z[i_an]}, {z[i_datum]}) NICHT ZUGESTELLT "
                       f"(Bounce {wann}) -> richtige Adresse suchen, Log anpassen")

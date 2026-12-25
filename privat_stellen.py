@@ -52,6 +52,9 @@ BETREFF_MUSTER = (r"job.?abo|jobalarm|job.?alert|neue stellen|veröffentlichte s
 def ist_stellenmail(absender, betreff, mail_obj):
     a, b = absender.lower(), betreff.lower()
     if "linkedin" in a:
+        # Nachrichten von Recruitern und Neues zur eigenen Bewerbung verlinken auch eine Stelle, sind aber keine Alarme
+        if re.search(r"inmail|messag", a) or re.search(r"\b(ihrer?|deiner?) bewerbung|your application|nachricht|message", b):
+            return False
         return "linkedin.com/comm/jobs/view/" in html_von(mail_obj)
     return bool(re.search(ABSENDER_MUSTER, a) or re.search(BETREFF_MUSTER, b))
 

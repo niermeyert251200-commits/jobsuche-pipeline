@@ -45,7 +45,10 @@ def ist_boersen_bewerbung(absender, betreff):
 
 def alter_tage(mail_obj):
     try:
-        return (datetime.now(timezone.utc) - parsedate_to_datetime(mail_obj["Date"])).days
+        zeit = parsedate_to_datetime(mail_obj["Date"])
+        if zeit.tzinfo is None:  # "-0000" heißt UTC; ohne diese Zeile galt die Mail immer als neu
+            zeit = zeit.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - zeit).days
     except (TypeError, ValueError):
         return 0
 

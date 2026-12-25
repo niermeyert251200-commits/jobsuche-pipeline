@@ -33,9 +33,10 @@ import sys
 import time
 from email import message_from_bytes
 from email.utils import parsedate_to_datetime
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+from firmen_check import verschickt
 from konfig import LABEL_ABSAGE, LABEL_BEWORBEN, LABEL_EINGANG, LABEL_KONTO, LABEL_RUECKMELDUNG, wert
 from mail_test import dekodiere, lese_env
 from rueckmeldung_art import absender_adresse, art_der_mail, ist_boersen_werbung, mail_text, ziel_art
@@ -121,9 +122,9 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     kurz = "--kurz" in sys.argv
     probe = "--probe" in sys.argv
-    bewerbungen = [b for b in lese_csv(LOG) if "gesendet" in (b.get("status") or "")]
+    bewerbungen = [b for b in lese_csv(LOG) if verschickt(b)]
     bekannt = lese_csv(RUECK)
-    bekannte_ids = {r["message_id"] for r in bekannt} | {dublettenschluessel(r["von"], r["betreff"], r["mail_datum"])
+    bekannte_ids = {r["message_id"] for r in bekannt} | {dublettenschluessel(r["von"], r["betreff"], r["mail_datum"], r["firma"])
                                                         for r in bekannt}
 
     env = lese_env(BASIS / ".env")
@@ -146,7 +147,7 @@ def main():
             pruefe_postfach(mail, bewerbungen, bekannte_ids, neu, probe=probe, privat=adr_key == "BEWERBUNG_ADRESSE")
             erreicht += 1
             print(f"Rückmeldungen: Postfach {adr_key} geprüft ({time.time() - start:.0f} s).", flush=True)
-        except (socket.timeout, OSError, imaplib.IMAP4.abort) as fehler:
+        except (socket.timeout, OSError, imaplib.IMAP4.error) as fehler:  # error: sonst gingen die Funde des anderen verloren
             print(f"Rückmeldungen: Postfach {adr_key} Zeitüberschreitung/Abbruch nach {time.time() - start:.0f} s "
                   f"({type(fehler).__name__}), übersprungen; beim nächsten Lauf wieder.", flush=True)
     if not erreicht:
@@ -291,6 +292,8 @@ def suche_gesammelt(mail, schluessel, werte, seit, paket=50):
     ids = set()
     for i in range(0, len(werte), paket):
         typ, erg = mail.search(None, f"({oder_suche(schluessel, werte[i:i + paket])}) SINCE {seit}")
+        if typ != "OK":  # sonst gälte der Fehlertext als Liste von Nummern
+            raise imaplib.IMAP4.error(f"SEARCH {typ} {str(erg)[:120]}")
         ids.update(erg[0].split() if erg and erg[0] else [])
     return sorted(ids, key=int)
 
@@ -327,17 +330,23 @@ def bewerbung_passt_schwach(b, absender):
 
 
 def mail_tag(kopf):
+    """Tag der Mail in Ortszeit. In der Zeitzone des Absenders (USA, UTC) läge eine Antwort oft am Vortag der Bewerbung
+    und würde nie zugeordnet."""
     try:
-        return parsedate_to_datetime(kopf["Date"]).strftime("%Y-%m-%d")
-    except (TypeError, ValueError):
+        zeit = parsedate_to_datetime(kopf["Date"])
+        if zeit.tzinfo is None:  # "-0000" heißt UTC
+            zeit = zeit.replace(tzinfo=timezone.utc)
+        return zeit.astimezone().strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
         return "9999-99-99"
 
 
-def dublettenschluessel(von, betreff, mail_datum):
-    """Erkennt dieselbe Mail mit anderer Message-ID (Absender + Betreff + Minute)."""
+def dublettenschluessel(von, betreff, mail_datum, firma=""):
+    """Erkennt dieselbe Mail mit anderer Message-ID (Absender + Betreff + Minute). Auch die Firma muss gleich sein: Portale
+    verschicken in einer Minute Mails mehrerer Firmen mit demselben Betreff."""
     if not (mail_datum or "").strip():
         return "dublette|ohne-datum|" + (betreff or "")  # ohne Datum nie zusammenfassen (außer exakt gleich)
-    teile = ((von or "").lower().strip(), re.sub(r"\s+", " ", betreff or "").strip(), mail_datum.strip())
+    teile = ((von or "").lower().strip(), re.sub(r"\s+", " ", betreff or "").strip(), mail_datum.strip(), firma or "")
     return "dublette|" + "|".join(teile)
 
 
@@ -347,7 +356,7 @@ def mail_kennung(kopf):
     if mid:
         return mid
     import hashlib
-    roh = "|".join((kopf["Date"] or "", kopf["From"] or "", kopf["Subject"] or "")).encode("utf-8", "replace")
+    roh = "|".join(str(kopf[k] or "") for k in ("Date", "From", "Subject")).encode("utf-8", "replace")
     return "ohne-id-" + hashlib.sha1(roh).hexdigest()[:16]
 
 
@@ -415,13 +424,10 @@ def pruefe_postfach(mail, bewerbungen, bekannte_ids, neu, probe=False, privat=Fa
                 continue
             if ist_boersen_werbung(von, dekodiere(kopf["Subject"] or "")):
                 continue  # StepStone "Erhöhe deine Chancen aufs Job-Interview ..." ist keine Rückmeldung
-            try:
-                tag = parsedate_to_datetime(kopf["Date"]).strftime("%Y-%m-%d")
-            except (TypeError, ValueError):
-                tag = "9999-99-99"
+            tag = mail_tag(kopf)
             # erste Bewerbung (Reihenfolge im Log), deren Absender passt und die vor der Mail verschickt wurde
-            passend = [b for b in mit_datum if b["datum"] <= tag and bewerbung_passt(b, absender)]
-            vorher = [b for b in mit_datum if b["datum"] <= tag]
+            vorher = [b for b in mit_datum if b["datum"][:10] <= tag]  # [:10]: "2026-12-10 08:30" ist derselbe Tag
+            passend = [b for b in vorher if bewerbung_passt(b, absender)]
             if not passend and not ist_bewerber_portal(absender):
                 schwach = [b for b in vorher if bewerbung_passt_schwach(b, absender)]
                 if schwach:
@@ -444,10 +450,12 @@ def pruefe_postfach(mail, bewerbungen, bekannte_ids, neu, probe=False, privat=Fa
             text = mail_text(m)  # text/plain, sonst HTML ohne Tags; ohne zitierte Vorgänger-Mail
             if b is None:
                 b = firma_aus_text(betreff, text, vorher, bevorzugt=passend)
+                if b is None and not schwach:  # Firma nur im Absendernamen: "Muster GmbH <noreply@portal>"
+                    b = firma_aus_text("", dekodiere(m["From"] or "").rpartition("<")[0], vorher, bevorzugt=passend)
             if schwach and b is None:
                 continue  # Firmenwort nur als Anfang der Domain und Firma nicht im Text: keine Rückmeldung
             if b is None and passend and len({firmenschluessel(x["firma"]) for x in passend}) == 1 \
-                    and all(x["datum"] == mail_tag(m) for x in passend):
+                    and all(x["datum"][:10] == mail_tag(m) for x in passend):
                 # Portal-Absender steht nur bei EINER Firma im Log und die Mail kam am Versandtag (Konto-Mail eines
                 # Portals ohne Firmennamen im Text). Ältere Bewerbungen nicht, sonst landen Portal-Absagen bei der
                 # falschen Firma
@@ -464,7 +472,7 @@ def pruefe_postfach(mail, bewerbungen, bekannte_ids, neu, probe=False, privat=Fa
             von_adr = absender_adresse(dekodiere(m["From"] or ""))
             # Gleiche Mail zweimal (selber Absender, Betreff und Minute, einmal mit Anhang)
             # -> nur EINE Zeile; die Kennung merken, damit sie nicht bei jedem Lauf neu auftaucht
-            doppelt = dublettenschluessel(von_adr, betreff, mdatum)
+            doppelt = dublettenschluessel(von_adr, betreff, mdatum, firma)
             ziel = ziel_art(von_adr, betreff, text)
             if nachzuegler:  # schon in der CSV: nur noch einsortieren
                 treffer.append((i, ziel))
