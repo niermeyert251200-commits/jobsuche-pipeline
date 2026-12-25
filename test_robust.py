@@ -165,6 +165,14 @@ with tempfile.TemporaryDirectory() as o:
             except KeyboardInterrupt:
                 return [p.name for p in ordner.glob(muster)]
 
+    alt = (";".join(abruf.SPALTEN) + "\r\n1-2-S;alt\r\n").encode("utf-8-sig")
+    (o / "ab").mkdir()
+    (o / "ab" / "stellen.csv").write_bytes(alt)
+    with mock.patch.multiple(abruf, CSV_DATEI=o / "ab" / "stellen.csv", SUCHBEGRIFFE=["x"], DETAIL_ORDNER=o / "ab"), \
+            ba({"ergebnisliste": [STELLE], "maxErgebnisse": 1}):
+        pruefe("Stellenliste: Abbruch beim Schreiben", lambda: (halb(abruf.main, o / "ab", "*"), (o / "ab" / "stellen.csv").read_bytes()),
+               (["stellen.csv"], alt))
+
     vorgefiltert = o / "vorfilter.csv"
     with open(vorgefiltert, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=[*ZEILE, "vorfilter"], delimiter=";")

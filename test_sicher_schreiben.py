@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as o:
 
     # 1. Bewerbungs-Log: Abbruch beim Eintragen einer unzustellbaren Mail
     log = o / "bewerbungen_log.csv"
-    log.write_bytes(("datum;firma;an;status\r\n2026-12-01;A;a@a.de;gesendet 01.12.\r\n2026-12-01;B;b@b.de;gesendet 01.12.\r\n").encode("utf-8-sig"))
+    log.write_bytes(("datum;firma;an;status\r\n2026-12-01;A;a@a.de;gesendet 01.12.\r\n2026-12-01;B;b@b.de;gesendet 01.12.\r\n\r\n").encode("utf-8-sig"))
     vorher = log.read_bytes()
     Postfach.inhalt = bounce()
     with mock.patch.multiple(bounces_pruefen, LOG=log, lese_env=lambda p: ENV), mock.patch("imaplib.IMAP4_SSL", Postfach), \
