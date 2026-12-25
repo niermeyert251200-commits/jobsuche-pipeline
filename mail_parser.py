@@ -20,11 +20,13 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
 from abruf import CSV_DATEI as BA_DATEI
+from firmen_check import firma_schluessel
 from mail_abruf import ORDNER as MAIL_ORDNER
 from mail_test import dekodiere
 from vorfilter import REMOTE_ORT, ist_ki_stelle, pruefen
 
 ZIEL_DATEI = BA_DATEI.parent / "mail_stellen.csv"
+OFFLINE_DATEI = BA_DATEI.parent / "offline.csv"  # von details.py/online_pruefen.py
 SPALTEN = ["kennung", "quelle", "alarm", "titel", "firma", "ort", "erstmals_gesehen",
            "zuletzt_gesehen", "anzahl_mails", "ba_refnr", "vorfilter", "grund", "link"]
 
@@ -70,6 +72,9 @@ JOBWARE_ORTE = [
     r"deutschlandweit", r"bundesweit",  # remote/Homeoffice zählt nicht als Ort (Arbeit vor Ort bevorzugt)
 ]
 
+# Verglichen wird das ganze Wort ("Langen" traf Erlangen und Langenhagen); gleichnamige Orte woanders zählen nicht.
+ORT_ANDERSWO = r"(?!\s*(\(|an der|bei|/)\s*(Oder|Bay|Baden|Schwaben|Augsburg|Queich|Heidelberg)\w*)"
+
 # Keine Vollzeit-Einstiegsstelle oder Maschinen-/Anlagentechnik: fliegt immer raus.
 HART = [
     r"Werkstudent", r"Werksstudent", r"Praktik", r"Ausbildung", r"Duales Studium",
@@ -83,7 +88,7 @@ HART = [
 FACHFREMD = [
     r"Aushilfe", r"Minijob", r"Werkstudent", r"Werksstudent", r"Praktik", r"Ausbildung",
     r"Student", r"Fahrer", r"Kurier", r"Lager", r"Logistik", r"Verkäufer", r"Verkauf",
-    r"Kasse", r"Kassier", r"Warenverräum", r"Reinigung", r"Spül", r"Koch", r"Köchin",
+    r"\bKasse", r"Kassier", r"Warenverräum", r"Reinigung", r"Spül", r"Koch", r"Köchin",
     r"Küche", r"Gärtner", r"Haushälter", r"Haushalt", r"Nanny", r"Pflege", r"Sozialarbeit",
     r"Erzieher", r"Lehrkraft", r"Lehrer", r"Nachhilfe", r"Teacher", r"Arzt", r"Ärztin",
     r"Apotheker", r"Medizinisch", r"Zahn", r"Psycholog", r"Sicherheit", r"Objektschutz",
@@ -94,7 +99,7 @@ FACHFREMD = [
     r"Immobilien", r"Property", r"Facility", r"Flugzeug", r"Luftsicherheit",
     r"Buchhalt", r"Steuer", r"Sekretär", r"Assisten[tz]", r"Büro(kraft|aushilfe|mitarbeiter)",
     r"Teilzeit", r"Honorar", r"Freiberuflich", r"Freelance", r"Chauffeur", r"Busfahrer",
-    r"Schaffner", r"Sortier", r"Verpack", r"\bPost", r"Zoll", r"Speditio", r"Dispo",
+    r"Schaffner", r"Sortier", r"Verpack", r"\bPost(?!bank)", r"Zoll", r"Speditio", r"Dispo",
     r"Facharbeiter", r"Housekeeping", r"Pharmakant", r"Bauüberwach", r"Wohnbereich",
     r"Autowäsch", r"Call Center", r"Wareneingang", r"Payroll", r"Entgelt", r"Billing",
     r"Originator", r"Stromsystem", r"Pädagogik", r"Ingenieur", r"Industrial Engineer",
@@ -166,7 +171,7 @@ def kennung_aus(*teile):
 
 def normalisiert(text):
     """Für den Vergleich: klein, ohne (m/w/d)-Zusätze, nur Buchstaben und Ziffern."""
-    text = re.sub(r"\((\s*[mwdfx]\s*[/|,]?\s*)+\)|\(all genders?\)|\(gn\)", " ", text, flags=re.I)
+    text = re.sub(r"\((?=[\s/|,]*[mwdfx])[\s/|,mwdfx]+\)|\(all genders?\)|\(gn\)", " ", text, flags=re.I)
     return re.sub(r"[^a-z0-9äöüß]+", " ", text.lower()).strip()
 
 
@@ -397,7 +402,7 @@ def vorfiltern(stelle):
     # Seit 02.12.2026: Remote/Homeoffice mit KI-Bezug im Titel zählt auch ohne Rhein-Main-Ort.
     ki_remote = ist_ki_stelle(titel) and any(re.search(m, f"{ort} {titel}", re.I) for m in REMOTE_ORT)
     if stelle.get("quelle") == "Jobware" and not ki_remote and \
-            not any(re.search(m, ort, re.I) for m in JOBWARE_ORTE):
+            not any(re.search(rf"\b{m}(er)?\b{ORT_ANDERSWO}", ort, re.I) for m in JOBWARE_ORTE):
         return "Ort zu weit (Jobware)"
     if any(re.search(m, titel, re.I) for m in HART):
         return "kein Vollzeit-Einstieg oder Anlagentechnik"
@@ -411,17 +416,31 @@ def vorfiltern(stelle):
 
 
 def ba_schluessel(titel, firma):
-    return normalisiert(titel), normalisiert(firma).split(" ")[0]
+    """Titel und Firmenschlüssel aus firmen_check.py: Das erste Wort allein machte "Deutsche A" und "Deutsche B" gleich."""
+    schluessel = firma_schluessel(firma)
+    return normalisiert(titel), schluessel if " " in schluessel else normalisiert(schluessel).split(" ")[0]
 
 
 def ba_abgleich(stellen):
-    """Trägt die BA-Referenznummer ein, wenn Titel und erstes Wort der Firma in stellen.csv stehen."""
+    """Trägt die BA-Referenznummer ein, wenn Titel und Firma in stellen.csv stehen (dann wird die Mail-Stelle nicht
+    eigens bewertet). Steht die Stelle dort mehrfach, zählt die am selben Ort. Ist die BA-Anzeige offline und die
+    Stelle kam danach noch per Mail, ist sie keine Dublette."""
     if not BA_DATEI.exists():
         return
     with open(BA_DATEI, encoding="utf-8-sig", newline="") as f:
-        ba = {ba_schluessel(z["titel"], z["firma"]): z["refnr"] for z in csv.DictReader(f, delimiter=";")}
+        ba = {}
+        for z in csv.DictReader(f, delimiter=";", restval=""):
+            ba.setdefault(ba_schluessel(z["titel"], z["firma"]), []).append((z.get("ort") or "", z["refnr"]))
+    offline = {}
+    if OFFLINE_DATEI.exists():
+        with open(OFFLINE_DATEI, encoding="utf-8-sig", newline="") as f:
+            offline = {z["refnr"]: (z.get("offline_seit") or "")[:10] for z in csv.DictReader(f, delimiter=";")}
     for s in stellen.values():
-        s["ba_refnr"] = ba.get(ba_schluessel(s["titel"], s["firma"]), "")
+        schluessel = ba_schluessel(s["titel"], s["firma"])
+        treffer = [(ort, refnr) for ort, refnr in (ba.get(schluessel, []) if schluessel[1] else [])
+                   if not (offline.get(refnr) and s["zuletzt_gesehen"] > offline[refnr])]
+        gleicher_ort = [r for ort, r in treffer if ort and ort.lower() in (s.get("ort") or "").lower()]
+        s["ba_refnr"] = (gleicher_ort or [r for _, r in treffer] or [""])[-1]
 
 
 def bestehende_lesen():
@@ -459,6 +478,10 @@ def main():
                 }
             else:
                 alt["anzahl_mails"] += 1
+                # StepStone/Jobware: gleicher Titel und gleiche Firma an zwei Orten haben dieselbe Kennung. Beide Orte
+                # merken, sonst entscheidet der zuerst gesehene und die nahe Stelle fällt als "Ort zu weit" weg
+                if (s["ort"] or "").lower() not in (alt["ort"] or "").lower():
+                    alt["ort"] = ", ".join(o for o in (alt["ort"], s["ort"]) if o)
                 alt["erstmals_gesehen"] = min(alt["erstmals_gesehen"], s["datum"])
                 alt["zuletzt_gesehen"] = max(alt["zuletzt_gesehen"], s["datum"])
 
