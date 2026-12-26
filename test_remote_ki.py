@@ -32,7 +32,7 @@ def main():
     pruefe("BA: KI-Stelle 300 km bleibt", vorfilter.pruefen(
         {"titel": "AI Consultant (m/w/d) remote", "entfernung_km": "300"}), "")
     pruefe("BA: andere Stelle 300 km fliegt", vorfilter.pruefen(
-        {"titel": "Business Analyst (m/w/d) remote", "entfernung_km": "300"}), "weiter als 50 km")
+        {"titel": "Business Analyst (m/w/d) remote", "entfernung_km": "300"}), f"weiter als {vorfilter.MAX_ENTFERNUNG_KM} km")
 
     # 3. Mail-Vorfilter: Jobware ohne Rhein-Main-Ort
     pruefe("Jobware: KI remote bleibt", vorfiltern(

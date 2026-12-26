@@ -38,6 +38,7 @@ from mail_abruf import ORDNER, PORT, SERVER, dateiname
 from mail_parser import Tokens, html_von
 from mail_test import dekodiere, hole_uid, lese_env, uid_befehl
 from rueckmeldung_art import mail_text, ziel_art
+from sicher_schreiben import ersetzen
 
 BASIS = Path(__file__).parent
 BEFEHL_TIMEOUT = 20  # Sekunden je IMAP-Befehl (vorher 60: ein hängender Befehl fraß zwei Drittel des Zeitlimits)
@@ -51,6 +52,9 @@ BETREFF_MUSTER = (r"job.?abo|jobalarm|job.?alert|neue stellen|veröffentlichte s
 def ist_stellenmail(absender, betreff, mail_obj):
     a, b = absender.lower(), betreff.lower()
     if "linkedin" in a:
+        # Nachrichten von Recruitern und Neues zur eigenen Bewerbung verlinken auch eine Stelle, sind aber keine Alarme
+        if re.search(r"inmail|messag", a) or re.search(r"\b(ihrer?|deiner?) bewerbung|your application|nachricht|message", b):
+            return False
         return "linkedin.com/comm/jobs/view/" in html_von(mail_obj)
     return bool(re.search(ABSENDER_MUSTER, a) or re.search(BETREFF_MUSTER, b))
 
@@ -225,7 +229,8 @@ def stellen_sortieren(mail, probe):
             neu += 1
             print(f"neu: {absender[:40]} | {betreff[:70]}")
             if not probe:
-                ziel.write_bytes(roh)
+                with ersetzen(ziel, "wb") as f:      # gleich danach wird die Mail verschoben
+                    f.write(roh)
         verschieben.append(uid)
     if not probe and verschieben:
         uid_befehl(mail, "store", verschieben, "+FLAGS", r"(\Seen)")

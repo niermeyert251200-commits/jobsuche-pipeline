@@ -24,8 +24,10 @@ from email import message_from_bytes
 from pathlib import Path
 
 from antworten_pruefen import imap_datum, ordner_mit_flag
-from mail_test import lese_env
+from firmen_check import verschickt
+from mail_test import dekodiere, lese_env
 from rueckmeldung_art import mail_text
+from sicher_schreiben import ersetzen
 
 BASIS = Path(__file__).parent
 LOG = BASIS / "daten" / "bewerbungen_log.csv"
@@ -39,6 +41,9 @@ def fehlgeschlagene_adressen(roh):
     """Nicht zugestellte Empfänger einer Bounce-Mail (klein geschrieben)."""
     m = message_from_bytes(roh)
     adressen = set()
+    # Nur verzögert: Gmail versucht es weiter, die Mail ist nicht verloren
+    if re.search(r"\(delay\)|delivery delayed|verzögert|\(verzögerung\)", dekodiere(m["Subject"]).lower()):
+        return adressen, (m.get("Date") or "")[:31]
     for kopf in m.get_all("X-Failed-Recipients") or []:
         adressen |= {a.lower() for a in re.findall(ADRESSE, kopf)}
     if not adressen:
@@ -72,14 +77,14 @@ def main():
         return 1
 
     with open(LOG, encoding="utf-8-sig", newline="") as f:
-        zeilen = list(csv.reader(f, delimiter=";"))
+        zeilen = [z for z in csv.reader(f, delimiter=";") if any(z)]
     kopf = zeilen[0]
     i_an, i_status, i_firma, i_datum = kopf.index("an"), kopf.index("status"), kopf.index("firma"), kopf.index("datum")
     warnungen, geaendert = 0, 0
     for adressen, wann in bounces:
         for z in zeilen[1:]:
             status = z[i_status]
-            if z[i_an].strip().lower() in adressen and "gesendet" in status and not status.startswith("UNZUSTELLBAR"):
+            if z[i_an].strip().lower() in adressen and verschickt({"status": status}) and not status.startswith("UNZUSTELLBAR"):
                 warnungen += 1
                 print(f"WARNUNG Bounce: Bewerbung an {z[i_firma]} ({z[i_an]}, {z[i_datum]}) NICHT ZUGESTELLT "
                       f"(Bounce {wann}) -> richtige Adresse suchen, Log anpassen")
@@ -87,7 +92,7 @@ def main():
                     z[i_status] = f"UNZUSTELLBAR (Bounce {wann[:16]}, Adresse existiert nicht), " + status
                     geaendert += 1
     if geaendert:
-        with open(LOG, "w", encoding="utf-8-sig", newline="") as f:
+        with ersetzen(LOG) as f:
             csv.writer(f, delimiter=";").writerows(zeilen)
     print(f"Bounces: {len(bounces)} Bounce-Mails der letzten {TAGE} Tage geprüft, {warnungen} offene unzustellbare "
           f"Bewerbungen" + (f", {geaendert} im Log markiert." if eintragen else "."))
