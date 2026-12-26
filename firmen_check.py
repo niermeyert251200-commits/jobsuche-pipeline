@@ -37,7 +37,9 @@ VERTRETUNG = {"generalvertretung", "generalagentur", "hauptvertretung", "hauptag
               "versicherungsbüro", "bezirksdirektion", "agentur"}
 # Verbundmarken, die viele EIGENSTÄNDIGE Firmen tragen ("VR Muster" ist nicht "VR Beispiel").
 # Beginnt der Schlüssel damit, kommt das nächste Wort dazu; "VR-Muster" wird wie "VR Muster" behandelt.
-VERBUNDMARKEN = {"vr"}
+# Ebenso Wörter, mit denen viele fremde Firmen anfangen ("Sparkasse A" ist nicht "Sparkasse B").
+VERBUNDMARKEN = {"vr", "sparkasse", "kreissparkasse", "volksbank", "raiffeisenbank", "stadtwerke", "neue", "data",
+                 "software", "institut", "kanzlei", "praxis"}
 
 
 def firma_schluessel(name):
@@ -68,6 +70,11 @@ def zaehlt(b):
     return not (b.get("status") or "").strip().lower().startswith("verworfen")
 
 
+def verschickt(b):
+    """Status enthält "gesendet", aber nicht nur als "nicht gesendet" ("verworfen: offline, nicht gesendet")."""
+    return "gesendet" in re.sub(r"\bnicht gesendet", "", b.get("status") or "", flags=re.I)
+
+
 def bewerbungen_je_firma():
     je = {}
     for b in lese_log():
@@ -78,7 +85,9 @@ def bewerbungen_je_firma():
 
 def ist_frei(firma, je=None):
     je = bewerbungen_je_firma() if je is None else je
-    return len(je.get(firma_schluessel(firma), [])) < MAX_PRO_FIRMA
+    schluessel = firma_schluessel(firma)
+    # Ohne Firma nie gesperrt: Eine Log-Zeile ohne Firma sperrte sonst alle Mail-Stellen (die prüft der Vorfilter ohne Firma)
+    return not schluessel or len(je.get(schluessel, [])) < MAX_PRO_FIRMA
 
 
 def main():

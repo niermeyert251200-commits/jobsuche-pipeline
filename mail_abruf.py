@@ -11,6 +11,7 @@ from pathlib import Path
 
 from konfig import LABEL_JOBALARM
 from mail_test import dekodiere, lese_env
+from sicher_schreiben import ersetzen
 
 SERVER = "imap.gmail.com"
 PORT = 993
@@ -110,7 +111,8 @@ def main():
                 if ziel.exists():
                     bekannt += 1
                     continue
-                ziel.write_bytes(roh)
+                with ersetzen(ziel, "wb") as f:      # halbe Datei gälte sonst für immer als vorhanden
+                    f.write(roh)
                 neu += 1
                 print(f"neu: {ziel.name} | {dekodiere(mail_obj['From'])} | {betreff}")
 

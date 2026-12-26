@@ -33,7 +33,13 @@ def dekodiere(kopf):
     if not kopf:
         return ""
     try:
-        text = str(make_header(decode_header(str(kopf))))
+        if not isinstance(kopf, str):  # Umlaute unkodiert im Kopf ("unknown-8bit"), sonst "Gespr��ch"
+            roh = b"".join(t if isinstance(t, bytes) else t.encode("ascii", "surrogateescape") for t, _ in decode_header(kopf))
+            try:
+                kopf = roh.decode("utf-8")
+            except UnicodeDecodeError:
+                kopf = roh.decode("latin-1")
+        text = str(make_header(decode_header(kopf)))
     except (LookupError, ValueError, UnicodeError):  # unbekannter Zeichensatz oder kaputter Kopf
         text = str(kopf)
     return text.replace("\r", " ").replace("\n", " ")

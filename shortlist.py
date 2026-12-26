@@ -13,9 +13,13 @@ import sys
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+
+from firmen_check import firma_schluessel, verschickt
+from konfig import SUCHORT
 
 BASIS = Path(__file__).parent
 STELLEN_DATEI = BASIS / "daten" / "stellen.csv"
@@ -59,11 +63,16 @@ def anzahl_treffer(muster, text):
     return sum(len(re.findall(m, text, re.IGNORECASE)) for m in muster)
 
 
+def detaildatei(refnr):
+    """Gleiche Umwandlung wie details.py: "/" und "." im Dateinamen werden zu "_"."""
+    return DETAILS_ORDNER / (re.sub(r"[^\w-]", "_", refnr) + ".md")
+
+
 def ki_stufe(z):
     """2, wenn KI im Titel steht oder mindestens 2 KI-Treffer im Anzeigentext/in der Bewertung; 1 bei Automatisierung."""
     titel = z.get("Titel", "")
     text = " ".join([z.get("Plus", ""), z.get("Minus", ""), z.get("Fazit", "")])
-    datei = DETAILS_ORDNER / f"{z['refnr']}.md"
+    datei = detaildatei(z["refnr"])
     if datei.exists():
         text += " " + datei.read_text(encoding="utf-8", errors="ignore")
     if anzahl_treffer(KI_MUSTER, titel) or anzahl_treffer(KI_MUSTER, text) >= 2:
@@ -124,13 +133,12 @@ def nur_zur_ansicht(blatt):
 
 def lese_csv(pfad):
     with open(pfad, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f, delimiter=";"))
+        return list(csv.DictReader(f, delimiter=";", restval=""))  # zu kurze Zeile: leer statt None
 
 
 def lese_vertrag(refnr):
     """Liest 'Vertragsdauer' aus daten/details/<refnr>.md; leer, wenn Datei oder Feld fehlt."""
-    # Gleiche Umwandlung wie details.py: "/" und "." im Dateinamen werden zu "_".
-    datei = DETAILS_ORDNER / (re.sub(r"[^\w-]", "_", refnr) + ".md")
+    datei = detaildatei(refnr)
     if not datei.exists():
         return ""
     treffer = re.search(r"^- Vertragsdauer:\s*(\S+)", datei.read_text(encoding="utf-8"), re.M)
@@ -152,15 +160,21 @@ def lese_mail_stellen():
     return {z["kennung"]: z for z in lese_csv_oder_leer(MAIL_DATEI)}
 
 
+def orte_vereint(a, b):
+    """Gleiche Stelle an zwei Orten: beide nennen, sonst entscheidet der zufällig zuerst gesehene."""
+    return a if (b or "").lower() in (a or "").lower() else ", ".join(o for o in (a, b) if o)
+
+
 def quelle_und_offline(zeilen, mail_stellen, eintraege):
     """Ergänzt je Zeile die Plattform (BA, Indeed, StepStone, Jobware, manuell; mehrere mit "+"),
     füllt Ort/Datum für Mail-Stellen und schiebt offline gegangene BA-Stellen nach "Aussortiert".
     Stellen, auf die schon beworben wurde, bleiben in der Shortlist und bekommen nur einen Hinweis.
     Gibt (Anzahl offline aussortiert, Anzahl offline aber beworben) zurück."""
-    auch_per_mail = {}
+    auch_per_mail, orte_per_mail = {}, {}
     for m in mail_stellen.values():
         if m.get("ba_refnr"):
             auch_per_mail.setdefault(m["ba_refnr"], set()).add(m["quelle"])
+            orte_per_mail.setdefault(m["ba_refnr"], []).append(m["ort"])
     offline = {z.get("refnr"): z.get("offline_seit") or "" for z in lese_csv_oder_leer(OFFLINE_DATEI)}
     beworben = {z.get("refnr") for z in lese_csv_oder_leer(LOG_DATEI)}
     raus, behalten = 0, 0
@@ -178,6 +192,8 @@ def quelle_und_offline(zeilen, mail_stellen, eintraege):
                 z["Fazit"] = f"Vorfilter: {m.get('grund', '')}. {z['Fazit']}"
         elif z["Quelle"] == "BA" and z["refnr"] in auch_per_mail:
             z["Quelle"] = " + ".join(["BA"] + sorted(auch_per_mail[z["refnr"]]))
+            for ort in orte_per_mail[z["refnr"]]:
+                z["Ort"] = orte_vereint(z["Ort"], ort)
         if z["refnr"] in offline:
             try:
                 seit = datetime.date.fromisoformat(offline[z["refnr"]][:10]).strftime("%d.%m.%Y")
@@ -189,6 +205,7 @@ def quelle_und_offline(zeilen, mail_stellen, eintraege):
                 behalten += 1
             elif z["Empfehlung"] in SHORTLIST_EMPFEHLUNGEN:
                 z["Empfehlung"] = "offline"
+                z["offline_seit"] = offline[z["refnr"]][:10]
                 z["Fazit"] = f"Anzeige nicht mehr bei der BA online (festgestellt {seit}). {z['Fazit']}"
                 raus += 1
     return raus, behalten
@@ -196,12 +213,16 @@ def quelle_und_offline(zeilen, mail_stellen, eintraege):
 
 def stellen_schluessel(z):
     """Titel ohne (m/w/d) und Satzzeichen; bei abgeschnittenen Titeln ("...") zählt der Anfang."""
-    titel = re.sub(r"\((?:m|w|d|f|x|k\.?a\.?|gn|all)[/|,\s\w.*:-]*\)", "", z["Titel"].lower())
+    # nur echte Zusätze: "(Finance)" und "(Marketing)" fangen auch mit f und m an, sind aber zwei Stellen
+    titel = re.sub(r"\((?:[mwdfxi]{1,4}\b|k\.?\s?a\b|gn\b|all\b|männlich|weiblich|divers)[/|,\s\w.*:-]*\)", "", z["Titel"].lower())
     return re.sub(r"[^a-zäöüß0-9]+", "", titel.replace("...", "").replace("…", ""))
 
 
 FIRMA_ALLGEMEIN = {"gmbh", "ggmbh", "verein", "stadt", "magistrat", "kreisausschuss", "gemeinnuetzige",
                    "gemeinnützige", "deutschland", "bank", "und", "der", "die", "das", "für", "mbh", "gmbh", "ggmbh", "evangelischer", "evangelische", "katholische", "service",
+                   "solutions", "solution", "systems", "system", "systeme", "software", "digital", "technology",
+                   "technologies", "tech", "international", "europe", "germany", "management", "partner", "beratung",
+                   "engineering", "business", "institut", "sparkasse", "volksbank", "stadtwerke", "deutsche",
                    "services", "gruppe", "group", "holding", "consulting", "landkreis", "kreis", "hessen"}
 
 
@@ -216,7 +237,11 @@ def gleiche_stelle(a, b):
         return False
     if kurz != lang and "..." not in a["Titel"] + b["Titel"] and "…" not in a["Titel"] + b["Titel"]:
         return False  # unterschiedlich lang, aber keiner abgeschnitten: verschiedene Titel
-    fa, fb = firma_woerter(a["Firma"]), firma_woerter(b["Firma"])
+    if firma_schluessel(a["Firma"]) and firma_schluessel(a["Firma"]) == firma_schluessel(b["Firma"]):
+        return True
+    # Ein gemeinsamer Ort macht keine gemeinsame Firma ("Sparkasse Musterstadt" / "Musterstadt School")
+    orte = set(re.findall(r"[a-zäöüß0-9]+", f"{SUCHORT} {a.get('Ort') or ''} {b.get('Ort') or ''}".lower()))
+    fa, fb = firma_woerter(a["Firma"]) - orte, firma_woerter(b["Firma"]) - orte
     return any(x.startswith(y) or y.startswith(x) for x in fa for y in fb)
 
 
@@ -232,10 +257,14 @@ def doppelte_zusammenfassen(zeilen, eintraege, mail_stellen):
         ziel = None
         status, notiz = eintraege.get(z["refnr"]) or (None, None)
         if z["refnr"] in mail_stellen and status in (None, "offen") and not notiz:
-            ziel = next((k for k in behalten if gleiche_stelle(z, k)), None)
+            # Kam die Stelle nach dem Offline-Tag der BA-Anzeige noch per Mail, ist sie dort weiter offen
+            zuletzt = mail_stellen[z["refnr"]].get("zuletzt_gesehen") or ""
+            ziel = next((k for k in behalten if gleiche_stelle(z, k)
+                         and not (k.get("offline_seit") and zuletzt > k["offline_seit"])), None)
         if ziel is None:
             behalten.append(z)
             continue
+        ziel["Ort"] = orte_vereint(ziel.get("Ort"), z.get("Ort"))
         for q in z["Quelle"].split(" + "):
             if q not in ziel["Quelle"].split(" + "):
                 ziel["Quelle"] += " + " + q
@@ -297,9 +326,9 @@ BEWORBEN_SPALTEN = [("gesendet am", 12), ("Tage seit Versand", 9), ("Firma", 30)
 
 def gesendet_am(b):
     """Versanddatum aus der Log-Zeile: "gesendet 10.11. ..." oder "gesendet 13:14" (dann Spalte datum)."""
-    status = b.get("status") or ""
-    if "gesendet" not in status:
+    if not verschickt(b):
         return ""
+    status = re.sub(r"\bnicht gesendet", "", b["status"], flags=re.I)
     log_datum = (b.get("datum") or "")[:10]
     try:
         basis = datetime.date.fromisoformat(log_datum)
@@ -315,12 +344,23 @@ def gesendet_am(b):
         # Vorbereitet am 30.12., "gesendet 02.01." -> Folgejahr
         if basis and (basis - gesendet).days > 180:
             gesendet = gesendet.replace(year=jahr + 1)
+        # Am 02.01. nachgetragen, "gesendet 30.12." -> Vorjahr
+        elif basis and (gesendet - basis).days > 180:
+            gesendet = gesendet.replace(year=jahr - 1)
         return gesendet.isoformat()
     return log_datum if basis else ""
 
 
 def beworben_refnrs():
     return {b["refnr"] for b in lese_csv_oder_leer(LOG_DATEI) if gesendet_am(b)}
+
+
+def zeile_anhaengen(blatt, werte):
+    """Fremder Text bleibt Text: Steuerzeichen brechen sonst das Speichern ab, "=..." wird zur Excel-Formel."""
+    blatt.append([ILLEGAL_CHARACTERS_RE.sub(" ", w) if isinstance(w, str) else w for w in werte])
+    for zelle in blatt[blatt.max_row]:
+        if zelle.data_type == "f":
+            zelle.data_type = "s"
 
 
 def schreibe_beworben(blatt, bewertungen):
@@ -355,7 +395,7 @@ def schreibe_beworben(blatt, bewertungen):
         zelle.alignment = Alignment(vertical="center", wrap_text=True)
     gruen, gelb, grau, lila = (PatternFill("solid", fgColor=f) for f in ("C6EFCE", "FFEB9C", "EDEDED", "E4DFEC"))
     for z in zeilen:
-        blatt.append(z)
+        zeile_anhaengen(blatt, z)
         zeile = blatt.max_row
         if z[0]:
             zelle = blatt.cell(zeile, 1)
@@ -387,9 +427,9 @@ def schreibe_blatt(blatt, zeilen, eintraege):
     spalte = {name: i + 1 for i, (name, _) in enumerate(SPALTEN)}
     for rang, z in enumerate(zeilen, start=1):
         status, notiz = eintraege.get(z["refnr"], (None, None))
-        if status not in STATUS_WERTE:
+        if not str(status or "").strip():  # eigener Text wie "Einladung" bleibt stehen
             status = "offen"
-        blatt.append([
+        zeile_anhaengen(blatt, [
             rang, z["Punkte"], z["Empfehlung"], KI_STUFE_TEXT[z.get("KI", 0)], z["Quelle"], z["Titel"], z["Firma"], z["Ort"], z["km"],
             z["veröffentlicht"], z["Tage"], z["neu"], z["Vertrag"], z["Plus"], z["Minus"], z["Fazit"],
             "Stelle öffnen", status, notiz, z["refnr"],
