@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      # Die Tests sind einzelne Skripte mit eigenem Rückgabewert, "python -m unittest" fände keinen davon.
+      # Es laufen immer alle durch, auch wenn einer fehlschlägt.
+      - name: Alle test_*.py ausführen
+        run: |
+          anzahl=0
+          fehler=0
+          for datei in test_*.py; do
+            [ -f "$datei" ] || continue
+            anzahl=$((anzahl + 1))
+            echo "::group::$datei"
+            if python "$datei"; then ergebnis=ok; else ergebnis=FEHLER; fehler=$((fehler + 1)); fi
+            echo "::endgroup::"
+            echo "$ergebnis  $datei"
+          done
+          echo "$anzahl Testdateien, $fehler mit Fehlern"
+          [ "$anzahl" -gt 0 ] && [ "$fehler" -eq 0 ]

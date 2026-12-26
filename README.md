@@ -127,6 +127,10 @@ git config core.hooksPath .githooks                    # einmalig: Tests laufen 
 .venv/Scripts/python.exe test_postfach.py              # nachgestelltes Postfach: Zeitzonen, Portale, Umlaute
 ```
 
+GitHub führt alle `test_*.py` bei jedem Pull Request und jedem Push auf `main` selbst aus
+(`.github/workflows/tests.yml`). Neue Testdateien laufen automatisch mit, wenn sie bei Fehlern mit einem
+Rückgabewert ungleich 0 enden.
+
 Die Tests brauchen weder Netz noch Postfach. Alle Firmen, Personen und Adressen in den Testdaten sind erfunden;
 die Testfälle sind echten Fehlfällen nachgebaut (jeder Fehler wird ein Testfall).
 
